@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -29,6 +30,7 @@ import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { EMPTY_SERVER_PROVIDERS, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -38,6 +40,7 @@ import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { RefreshIcon } from "../ui/refresh-icon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { AccountChip, accountInitials } from "../usage/UsageLimitsPooled";
@@ -103,6 +106,14 @@ export function ThreadDetailsUsage({
     cwd,
   );
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
+    reportFailure: false,
+  });
+  const canRefreshLimits = useAtomValue(
+    serverEnvironment.refreshProviders.permissionAtom(environmentId),
+  );
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
@@ -157,6 +168,49 @@ export function ThreadDetailsUsage({
   const collapsed = collapsedGroups(saved);
   if (!resolved && quotas.length === 0) return null;
 
+  const canRefresh =
+    canRefreshLimits &&
+    !limits?.needsUsageAccess &&
+    (groups.length > 0 || limits?.unavailable?.reason !== "unsupported");
+  const handleRefreshLimits = () => {
+    if (!canRefresh || refreshingRef.current) return;
+    refreshingRef.current = true;
+    setIsRefreshing(true);
+    void refreshUsageLimits(environmentId, () =>
+      refreshProviders({
+        environmentId,
+        input: { limitsOnly: true, fresh: true },
+      }),
+    )
+      .catch(() => undefined)
+      .finally(() => {
+        refreshingRef.current = false;
+        setIsRefreshing(false);
+      });
+  };
+  const refreshButton = canRefresh ? (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <ThreadDetailsControl
+            part="icon"
+            onClick={handleRefreshLimits}
+            aria-label={gt`Refresh limits`}
+            aria-busy={isRefreshing}
+            disabled={isRefreshing}
+            tone="muted"
+            className="me-1"
+          />
+        }
+      >
+        <RefreshIcon size="sm" refreshing={isRefreshing} />
+      </TooltipTrigger>
+      <TooltipPopup side="top" sideOffset={6}>
+        {gt`Refresh limits`}
+      </TooltipPopup>
+    </Tooltip>
+  ) : null;
+
   return (
     <ThreadDetailsSection
       headingId="thread-details-usage-heading"
@@ -177,17 +231,22 @@ export function ThreadDetailsUsage({
             providers={providers}
           />
         ) : notice && quotas.length === 0 ? (
-          <UsageRow
-            label={gt({ context: "usage limits row label" })`Limits`}
-            fill={null}
-            tone={null}
-            value={gt`Unavailable`}
-            description={[notice]}
-            tooltip={<span className="text-foreground">{notice}</span>}
-            opensUsage
-          />
+          <div className="col-span-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-0.5">
+            <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3">
+              <UsageRow
+                label={gt({ context: "usage limits row label" })`Limits`}
+                fill={null}
+                tone={null}
+                value={gt`Unavailable`}
+                description={[notice]}
+                tooltip={<span className="text-foreground">{notice}</span>}
+                opensUsage
+              />
+            </div>
+            {refreshButton}
+          </div>
         ) : null}
-        {groups.map(({ key, group, limits, weeklyLimits }) => {
+        {groups.map(({ key, group, limits, weeklyLimits }, index) => {
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
@@ -206,70 +265,76 @@ export function ThreadDetailsUsage({
               }
               className="col-span-3 min-w-0"
             >
-              <CollapsibleTrigger render={<ThreadDetailsControl />} className="group/limits">
-                {driver ? (
-                  <ProviderInstanceIcon
-                    driverKind={driver}
-                    displayName={label}
-                    iconClassName="size-4"
-                  />
-                ) : null}
-                <span className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="truncate">{label}</span>
-                  {weekly ? (
-                    <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
-                      {weekly.reading.window.label}
-                    </span>
+              <div className="flex min-w-0 items-center gap-0.5">
+                <CollapsibleTrigger
+                  render={<ThreadDetailsControl />}
+                  className="group/limits flex-1"
+                >
+                  {driver ? (
+                    <ProviderInstanceIcon
+                      driverKind={driver}
+                      displayName={label}
+                      iconClassName="size-4"
+                    />
                   ) : null}
-                  {accountLabel ? (
-                    <span className="truncate text-xs font-normal text-muted-foreground">
-                      {accountLabel}
-                    </span>
-                  ) : count > 1 ? (
-                    <span className="hidden truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:inline">
-                      {m(
-                        msg`${plural(
-                          { count },
-                          {
-                            one: part`${{ count }} account`,
-                            other: part`${{ count }} accounts`,
-                          },
-                        )}`,
-                      )}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="ms-auto flex shrink-0 items-center gap-2">
-                  <span
-                    className={cn(
-                      "flex items-center text-xs tabular-nums group-aria-expanded/limits:hidden",
-                      weekly ? "gap-1.5" : "gap-3",
-                    )}
-                  >
-                    {summary.map(({ key, reading: { window, displayed, tone } }) => (
-                      <span key={key} className={limitValueColor(tone)}>
-                        {!weekly && <span className="sr-only">{window.label} </span>}
-                        {displayed}%
+                  <span className="flex min-w-0 items-baseline gap-1.5">
+                    <span className="truncate">{label}</span>
+                    {weekly ? (
+                      <span className="truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:hidden">
+                        {weekly.reading.window.label}
                       </span>
-                    ))}
-                    {overflow > 0 ? (
-                      <span className="text-muted-foreground">+{overflow}</span>
+                    ) : null}
+                    {accountLabel ? (
+                      <span className="truncate text-xs font-normal text-muted-foreground">
+                        {accountLabel}
+                      </span>
+                    ) : count > 1 ? (
+                      <span className="hidden truncate text-xs font-normal text-muted-foreground group-aria-expanded/limits:inline">
+                        {m(
+                          msg`${plural(
+                            { count },
+                            {
+                              one: part`${{ count }} account`,
+                              other: part`${{ count }} accounts`,
+                            },
+                          )}`,
+                        )}
+                      </span>
                     ) : null}
                   </span>
-                  <span className="sr-only group-aria-expanded/limits:hidden">
-                    {showUsed
-                      ? gt({ context: "consumed usage" })`Used`
-                      : gt({ context: "remaining usage" })`Left`}
+                  <span className="ms-auto flex shrink-0 items-center gap-2">
+                    <span
+                      className={cn(
+                        "flex items-center text-xs tabular-nums group-aria-expanded/limits:hidden",
+                        weekly ? "gap-1.5" : "gap-3",
+                      )}
+                    >
+                      {summary.map(({ key, reading: { window, displayed, tone } }) => (
+                        <span key={key} className={limitValueColor(tone)}>
+                          {!weekly && <span className="sr-only">{window.label} </span>}
+                          {displayed}%
+                        </span>
+                      ))}
+                      {overflow > 0 ? (
+                        <span className="text-muted-foreground">+{overflow}</span>
+                      ) : null}
+                    </span>
+                    <span className="sr-only group-aria-expanded/limits:hidden">
+                      {showUsed
+                        ? gt({ context: "consumed usage" })`Used`
+                        : gt({ context: "remaining usage" })`Left`}
+                    </span>
+                    <ChevronDownIcon
+                      aria-hidden
+                      className={cn(
+                        THREAD_DETAILS_PANEL_CHEVRON_CLASS,
+                        "-rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
+                      )}
+                    />
                   </span>
-                  <ChevronDownIcon
-                    aria-hidden
-                    className={cn(
-                      THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-                      "-rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
-                    )}
-                  />
-                </span>
-              </CollapsibleTrigger>
+                </CollapsibleTrigger>
+                {index === 0 ? refreshButton : null}
+              </div>
               <CollapsiblePanel>
                 <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
