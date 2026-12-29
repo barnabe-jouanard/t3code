@@ -11,6 +11,7 @@ import {
   type LimitPace,
   type LimitPoolMember,
   type LimitPoolWindow,
+  antigravityWindowFamily,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -274,7 +275,7 @@ export function ThreadDetailsUsage({
                 <div className="mx-px flex flex-wrap gap-x-3 gap-y-1 px-2.5 pt-0.5">
                   {limits.flatMap(({ key, reading }) => {
                     const { weeklyMembers } = reading;
-                    const props = { anchor: limitsRef, now, showUsed, accountLabel };
+                    const props = { anchor: limitsRef, now, showUsed, accountLabel, driver };
                     if (!weeklyMembers) {
                       return <LimitRow key={key} {...props} reading={reading} />;
                     }
@@ -485,6 +486,7 @@ function LimitRow({
   now,
   accountLabel,
   showUsed,
+  driver,
 }: {
   readonly anchor: RefObject<HTMLDivElement | null>;
   readonly reading: ReturnType<typeof limitReading>;
@@ -492,6 +494,7 @@ function LimitRow({
   readonly now: number;
   readonly accountLabel: string | undefined;
   readonly showUsed: boolean;
+  readonly driver: ServerProvider["driver"] | undefined;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -536,7 +539,21 @@ function LimitRow({
       ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
       : gt`${{ label: window.label }}: ${{ left }}% left`;
   const ariaValue = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
-  const wide = member !== undefined || window.label.length > 9 || window.label.includes("·");
+  // Antigravity gives each Gemini window a line; the thin Claude windows share one.
+  const family = driver === "antigravity" ? antigravityWindowFamily(window) : "other";
+  const wide =
+    family === "gemini" ||
+    member !== undefined ||
+    (family !== "claude" && (window.label.length > 9 || window.label.includes("·")));
+  // A half-width row fits about nine characters, so Claude names each window's length.
+  const rowLabel =
+    family !== "claude" || wide
+      ? window.label
+      : window.kind === "session"
+        ? gt({ context: "Claude's five-hour usage limit, in a narrow row" })`Claude 5h`
+        : window.kind === "weekly"
+          ? gt({ context: "Claude's weekly usage limit, in a narrow row" })`Claude 7d`
+          : window.label;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -580,7 +597,7 @@ function LimitRow({
           ) : null}
         </span>
         <span className="flex min-w-0 items-center gap-1.5 wrap-anywhere">
-          {window.label}
+          {rowLabel}
           {chip ? (
             <AccountChip email={chip} />
           ) : name ? (

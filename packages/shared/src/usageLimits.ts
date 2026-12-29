@@ -697,6 +697,14 @@ function antigravityWindowGroup(window: Pick<ServerProviderUsageWindow, "id" | "
   return { rank: 2, key };
 }
 
+/** The model family an Antigravity window meters: Gemini, the third-party (Claude) pool, or neither. */
+export function antigravityWindowFamily(
+  window: Pick<ServerProviderUsageWindow, "id" | "label">,
+): "gemini" | "claude" | "other" {
+  const { rank } = antigravityWindowGroup(window);
+  return rank === 0 ? "gemini" : rank === 1 ? "claude" : "other";
+}
+
 function compareUsageWindows(
   driver: ServerProvider["driver"] | undefined,
   left: Pick<ServerProviderUsageWindow, "id" | "kind" | "label">,

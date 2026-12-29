@@ -143,7 +143,7 @@ describe("Antigravity usage limits", () => {
           {
             id: "3p-5h",
             kind: "session",
-            label: "Claude and GPT session",
+            label: "Claude session",
             usedPercent: 0,
             windowDurationMins: 300,
           },
@@ -265,7 +265,7 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("groups Gemini 5-hour and weekly ahead of Claude and GPT windows", () =>
+    it.effect("groups Gemini 5-hour and weekly ahead of Claude windows", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
         const payload = {
@@ -305,8 +305,46 @@ describe("Antigravity usage limits", () => {
         expect(limits.windows.map((window) => [window.id, window.label])).toEqual([
           ["gemini-5h", "Session"],
           ["gemini-weekly", "Weekly"],
-          ["3p-5h", "Claude and GPT session"],
-          ["3p-weekly", "Claude and GPT weekly"],
+          ["3p-5h", "Claude session"],
+          ["3p-weekly", "Claude weekly"],
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("labels the third-party group Claude once GPT is retired from its name", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const payload = {
+          ...USAGE_OUTPUT,
+          command: {
+            ...USAGE_OUTPUT.command,
+            data: {
+              groups: [
+                {
+                  name: "Claude models",
+                  buckets: [
+                    {
+                      id: "3p-weekly",
+                      window: "weekly",
+                      remaining_fraction: 0.6,
+                      reset_time: "2026-12-08T06:54:52Z",
+                    },
+                  ],
+                },
+                {
+                  buckets: [{ id: "3p-5h", window: "5h", remaining_fraction: 0.9 }],
+                },
+              ],
+            },
+          },
+        };
+        const usage = yield* probeWith({
+          script: `printf '%s' ${shellQuote(JSON.stringify(payload))}`,
+        });
+        const limits = yield* usage.probe;
+        expect(limits.windows.map((window) => window.label)).toEqual([
+          "Claude session",
+          "Claude weekly",
         ]);
       }).pipe(Effect.scoped),
     );

@@ -77,7 +77,7 @@ const WINDOWS: Record<
   weekly: { kind: "weekly", label: "Weekly", mins: 7 * 24 * 60 },
 };
 
-/** Maps `agy usage --json` output; groups such as Gemini and Claude/GPT are metered apart. */
+/** Maps `agy usage --json` output; groups such as Gemini and Claude are metered apart. */
 function antigravityUsageOutputToLimits(
   stdout: string,
   checkedAt: string,
@@ -116,17 +116,18 @@ function antigravityUsageOutputToLimits(
   }
   const windows: ServerProviderUsageWindow[] = [];
   for (const group of groups) {
-    const name = group.name?.trim().replace(/^(gemini|claude and gpt)\s+models$/i, "$1");
+    const name = group.name?.trim().replace(/^(gemini|claude(?: and gpt)?)\s+models$/i, "$1");
     for (const bucket of group.buckets ?? []) {
       const fraction = bucket.remaining_fraction;
       if (fraction === undefined || !Number.isFinite(fraction)) continue;
       const window = WINDOWS[bucket.window ?? ""];
+      // GPT-OSS retired on November 30, so the third-party group is Claude alone.
       const family =
-        name ||
+        (name && /^claude(?: and gpt)?$/i.test(name) ? "Claude" : name) ||
         (bucket.id.startsWith("gemini-")
           ? "Gemini"
           : bucket.id.startsWith("3p-")
-            ? "Claude and GPT"
+            ? "Claude"
             : "Antigravity");
       const reset = DateTime.make(bucket.reset_time ?? "");
       // An untouched bucket reports the Unix epoch: its window has not started.
